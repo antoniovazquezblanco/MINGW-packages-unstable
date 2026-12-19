@@ -60,3 +60,8 @@ jobs:
       uses: "./.github/actions/build_pkg"
       with:
         pkg_name: mingw-w64-sigdigger-git
+
+    - name: Build radare2
+      uses: "./.github/actions/build_pkg"
+      with:
+        pkg_name: mingw-w64-radare2-git

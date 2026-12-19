@@ -1,0 +1,86 @@
+_realname=radare2
+pkgbase=mingw-w64-${_realname}-git
+pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}-git"
+pkgver=r40418.6c2413a6ca
+pkgrel=1
+pkgdesc="UNIX-like reverse engineering framework and command-line toolset (mingw-w64)"
+arch=('any')
+provides=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+mingw_arch=('ucrt64' 'clang64' 'clangarm64')
+url='https://www.radare.org'
+license=('spdx:LGPL-3.0-only AND LGPL-2.0-only AND GPL-3.0-only AND GPL-2.0-only AND GPL-2.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND Zlib AND RSA-MD')
+depends=("${MINGW_PACKAGE_PREFIX}-capstone"
+         "${MINGW_PACKAGE_PREFIX}-libzip"
+         "${MINGW_PACKAGE_PREFIX}-lz4"
+         "${MINGW_PACKAGE_PREFIX}-xxhash"
+         "${MINGW_PACKAGE_PREFIX}-zlib"
+         "${MINGW_PACKAGE_PREFIX}-zydis")
+makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
+             "${MINGW_PACKAGE_PREFIX}-meson"
+             "${MINGW_PACKAGE_PREFIX}-ninja"
+             "${MINGW_PACKAGE_PREFIX}-pkgconf"
+             "${MINGW_PACKAGE_PREFIX}-python"
+             "git")
+source=("${pkgname}::git+https://github.com/radareorg/radare2.git")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}"
+
+  # Unlike the release tarball, a git checkout does not bundle the subprojects
+  # that have no mingw-w64 package (sdb and quickjs-ng). Fetch them at the
+  # revisions pinned by their wrap files so the build itself can stay offline.
+  meson subprojects download sdb qjs
+}
+
+pkgver() {
+  cd "${pkgname}"
+
+  printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  # meson would ask git for the version information by itself, but being a
+  # native process it finds the mingw-w64 git, which cannot read the alternates
+  # path that makepkg's (MSYS) git writes into the clone. It then silently falls
+  # back to "+0" and the plain release version. Query makepkg's own git here and
+  # pass the values in explicitly, using the same commands as upstream.
+  local _version_commit _gittap _gittip
+  _version_commit="$(git -C "${pkgname}" rev-list --all --count)"
+  _gittap="$(git -C "${pkgname}" describe --tags --match '[0-9]*' || true)"
+  _gittip="$(git -C "${pkgname}" rev-parse HEAD)"
+
+  MSYS2_ARG_CONV_EXCL="--prefix=" \
+    meson setup \
+      --prefix="${MINGW_PREFIX}" \
+      --buildtype plain \
+      --wrap-mode=nodownload \
+      --default-library=shared \
+      -Dchecks_level=1 \
+      -Dr2_version_commit="${_version_commit}" \
+      -Dr2_gittap="${_gittap}" \
+      -Dr2_gittip="${_gittip}" \
+      -Duse_sys_capstone=true \
+      -Duse_sys_lz4=true \
+      -Duse_sys_xxhash=true \
+      -Duse_sys_zip=true \
+      -Duse_sys_zlib=true \
+      -Duse_sys_zydis=true \
+      -Denable_tests=false \
+      "build-${MSYSTEM}" \
+      "${pkgname}"
+
+  meson compile -C "build-${MSYSTEM}"
+}
+
+package() {
+  meson install -C "build-${MSYSTEM}" --destdir "${pkgdir}"
+
+  local _srcdir="${srcdir}/${pkgname}"
+  local _licensedir="${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}"
+  install -Dm644 "${_srcdir}/COPYING.md" -t "${_licensedir}"
+  install -Dm644 "${_srcdir}"/doc/licenses/*.txt -t "${_licensedir}/licenses"
+  install -Dm644 "${_srcdir}/subprojects/sdb/COPYING" "${_licensedir}/sdb.COPYING"
+  install -Dm644 "${_srcdir}/subprojects/qjs/LICENSE" "${_licensedir}/quickjs-ng.LICENSE"
+}
