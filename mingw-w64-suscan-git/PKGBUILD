@@ -15,6 +15,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-sigutils-git"
          "${MINGW_PACKAGE_PREFIX}-soapysdr"
          "${MINGW_PACKAGE_PREFIX}-fftw"
          "${MINGW_PACKAGE_PREFIX}-libsndfile"
+         "${MINGW_PACKAGE_PREFIX}-libsystre"
          "${MINGW_PACKAGE_PREFIX}-libxml2")
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-cmake"
