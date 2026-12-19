@@ -45,9 +45,6 @@ build() {
     CONFIG+=${qmake_config} \
     SigDigger.pro
 
-  # Fix Makefiles
-  find . -type f \( -name 'Makefile*' \) -exec sed -i -e "s|lrelease.exe|lrelease-qt6.exe|g" {} \;
-
   make PREFIX="${MINGW_PREFIX}" -j1
 }
 
