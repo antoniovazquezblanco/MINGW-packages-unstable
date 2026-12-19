@@ -66,3 +66,8 @@ jobs:
       uses: "./.github/actions/build_pkg"
       with:
         pkg_name: mingw-w64-radare2-git
+
+    - name: Build iaito
+      uses: "./.github/actions/build_pkg"
+      with:
+        pkg_name: mingw-w64-iaito-git

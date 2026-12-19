@@ -1,0 +1,74 @@
+_realname=iaito
+pkgbase=mingw-w64-${_realname}-git
+pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}-git"
+pkgver=r3357.c354e5e6
+pkgrel=1
+pkgdesc="Qt and C++ GUI for the radare2 reverse engineering framework (mingw-w64)"
+arch=('any')
+provides=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+mingw_arch=('ucrt64' 'clang64' 'clangarm64')
+url='https://github.com/radareorg/iaito'
+license=('spdx:GPL-3.0-only')
+depends=("${MINGW_PACKAGE_PREFIX}-radare2-git"
+         "${MINGW_PACKAGE_PREFIX}-qt6-base"
+         "${MINGW_PACKAGE_PREFIX}-qt6-svg")
+makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
+             "${MINGW_PACKAGE_PREFIX}-make"
+             "git")
+source=("${pkgname}::git+${url}.git")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}"
+
+  # On Windows iaito sets R_ALT_SRC_DIR, which makes radare2 use the directory
+  # of iaito.exe as its prefix. That fits upstream's flat bundle, but with the
+  # usual prefix/bin layout it yields ".../bin": radare2's themes, magic and
+  # other data (in ".../share") are then not found. Let radare2 derive the
+  # prefix as it does for radare2.exe, and fail if upstream changes this code
+  # in a way the edit below no longer matches.
+  sed -i '/qputenv("R_ALT_SRC_DIR", "1");/d' src/IaitoApplication.cpp
+  if grep -rq "R_ALT_SRC_DIR" src; then
+    error "iaito still sets R_ALT_SRC_DIR: update the workaround in prepare()"
+    return 1
+  fi
+}
+
+pkgver() {
+  cd "${pkgname}"
+
+  printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  local _prefix_win
+  _prefix_win="$(cygpath -m "${MINGW_PREFIX}")"
+
+  mkdir -p "${srcdir}/build-${MSYSTEM}" && cd "${srcdir}/build-${MSYSTEM}"
+
+  # Upstream's win32 branch is written for MSVC and looks for a radare2 tree in
+  # ../radare2. Its -lr_* libraries are found in ${MINGW_PREFIX}/lib anyway, so
+  # only the include directories need to be provided.
+  #
+  # Upstream also adds MSVC's "/MP" as "-MP", which GCC rejects, and appends
+  # "-g -O0" to every build, overriding the makepkg flags. "-after" applies the
+  # fixes once the project file has been processed, so no source edit is needed.
+  "${MINGW_PREFIX}"/bin/qmake6 \
+    "../${pkgname}/src/Iaito.pro" \
+    -config release \
+    INCLUDEPATH+="${_prefix_win}/include/libr ${_prefix_win}/include/libr/sdb" \
+    -after QMAKE_CXXFLAGS-=-MP QMAKE_CXXFLAGS+=-O2
+
+  make -j"$(nproc)"
+}
+
+package() {
+  cd "${srcdir}/build-${MSYSTEM}"
+
+  # Upstream only defines install rules for Unix, so install by hand.
+  install -Dm755 release/iaito.exe "${pkgdir}${MINGW_PREFIX}/bin/iaito.exe"
+
+  install -Dm644 "${srcdir}/${pkgname}/COPYING" \
+    "${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}/COPYING"
+}
