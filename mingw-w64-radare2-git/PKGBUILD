@@ -1,7 +1,7 @@
 _realname=radare2
 pkgbase=mingw-w64-${_realname}-git
 pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}-git"
-pkgver=r40418.6c2413a6ca
+pkgver=r40432.29ab71228e
 pkgrel=1
 pkgdesc="UNIX-like reverse engineering framework and command-line toolset (mingw-w64)"
 arch=('any')
@@ -76,6 +76,12 @@ build() {
 
 package() {
   meson install -C "build-${MSYSTEM}" --destdir "${pkgdir}"
+
+  # On Windows upstream only installs an r2.bat wrapper, which a shell cannot
+  # run as plain "r2". Provide r2.exe the way "make install" provides the r2
+  # symlink on Unix: as a copy, since symlinks are unreliable on Windows.
+  install -Dm755 "${pkgdir}${MINGW_PREFIX}/bin/radare2.exe" \
+                 "${pkgdir}${MINGW_PREFIX}/bin/r2.exe"
 
   local _srcdir="${srcdir}/${pkgname}"
   local _licensedir="${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}"
