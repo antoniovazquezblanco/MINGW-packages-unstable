@@ -20,18 +20,14 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-make"
              "${MINGW_PACKAGE_PREFIX}-qt6-tools"
              "git")
-source=("${pkgname}::git+https://github.com/BatchDrake/SigDigger.git"
-        "0001-use-include-next.patch")
-sha256sums=('SKIP'
-            'SKIP')
+source=("${pkgname}::git+https://github.com/BatchDrake/SigDigger.git")
+sha256sums=('SKIP')
 
 prepare() {
   cd "${pkgname}"
 
   git submodule init
   git submodule update
-
-  patch -p1 < "../0001-use-include-next.patch"
 }
 
 pkgver() {
