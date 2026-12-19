@@ -22,11 +22,26 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkgconf"
              "${MINGW_PACKAGE_PREFIX}-python"
              "git")
-source=("${pkgname}::git+https://github.com/radareorg/radare2.git")
-sha256sums=('SKIP')
+source=("${pkgname}::git+https://github.com/radareorg/radare2.git"
+        "0001-r2pm-run-unix-installers-under-msys2.patch")
+sha256sums=('SKIP'
+            'SKIP')
 
 prepare() {
   cd "${pkgname}"
+
+  # On Windows r2pm refuses every package that only has a Unix installer, even
+  # from an MSYS2 shell. The patch lets it run those with sh. It is a
+  # convenience and not part of the build, and radare2-git is the base of the
+  # other packages, so a patch that no longer applies to upstream only warns.
+  local _patch="${srcdir}/0001-r2pm-run-unix-installers-under-msys2.patch"
+  if patch -p1 -R --dry-run --silent < "${_patch}" > /dev/null 2>&1; then
+    msg2 "r2pm MSYS2 patch is already applied"
+  elif patch -p1 -N --dry-run --silent < "${_patch}" > /dev/null 2>&1; then
+    patch -p1 -N --no-backup-if-mismatch < "${_patch}"
+  else
+    warning "${_patch##*/} does not apply any more: building without it"
+  fi
 
   # Unlike the release tarball, a git checkout does not bundle the subprojects
   # that have no mingw-w64 package (sdb and quickjs-ng). Fetch them at the

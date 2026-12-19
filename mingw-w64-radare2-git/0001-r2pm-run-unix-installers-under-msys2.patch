@@ -1,0 +1,170 @@
+r2pm: run Unix package installers from an MSYS2 shell
+
+On Windows r2pm can only run package installers written as cmd.exe batch
+files (R2PM_INSTALL_WINDOWS), so every package that only provides the Unix
+R2PM_INSTALL() block is refused with "cannot be installed on Windows", even
+from an MSYS2 shell that has sh, make, a compiler and pkg-config.
+
+When MSYSTEM is set and sh is in PATH:
+
+ - add "unix" to the host platforms, so such packages are listed as supported
+ - accept a Unix R2PM_INSTALL/R2PM_UNINSTALL block when the package has no
+   Windows one, and run it with sh
+ - export the R2PM_* directories to that script in POSIX form (/c/...), which
+   MSYS2 converts back when it starts native tools
+
+Packages with a Windows installer keep using it, and nothing changes outside
+an MSYS2 shell. R2PM_BINSTALL (prebuilt binaries) is not handled.
+
+--- a/libr/main/r2pm.c
++++ b/libr/main/r2pm.c
+@@ -977,6 +977,60 @@
+ #endif
+ }
+ 
++#if R2__WINDOWS__
++// MSYS2 shells (MSYSTEM is set) provide a POSIX sh: installers written for Unix
++// can run there, building with the MinGW toolchain found in PATH.
++static bool r2pm_have_posix_shell(void) {
++	static int cached = -1;
++	if (cached < 0) {
++		char *msystem = r_sys_getenv ("MSYSTEM");
++		char *sh = R_STR_ISNOTEMPTY (msystem)? r_file_path ("sh"): NULL;
++		cached = sh? 1: 0;
++		free (msystem);
++		free (sh);
++	}
++	return cached == 1;
++}
++
++// runs a Unix R2PM_INSTALL/R2PM_UNINSTALL block with sh; the R2PM_* paths it
++// sees use POSIX form (/c/...), which MSYS2 converts back when it starts native tools
++static int r2pm_run_posix_script(const char *script, const char *dir) {
++	char *scriptfile = r_file_temp_ex ("r2pm", ".sh");
++	if (!scriptfile) {
++		R_LOG_ERROR ("Cannot create temporary shell script");
++		return 1;
++	}
++	r_str_replace_ch (scriptfile, '\\', '/', true);
++	char *edir = dir? r_str_escape_sh (dir): NULL;
++	if (edir) {
++		r_str_replace_ch (edir, '\\', '/', true);
++	}
++	char *content = r_str_newf (
++		"for v in R2PM_PLUGDIR R2PM_PREFIX R2PM_BINDIR R2PM_MANDIR R2PM_DOCDIR R2PM_INCDIR R2PM_LIBDIR R2PM_GITDIR R2PM_DBDIR; do\n"
++		"  eval \"p=\\${$v:-}\"\n"
++		"  if [ -n \"$p\" ]; then export $v=\"$(cygpath -u \"$p\")\"; fi\n"
++		"done\n"
++		"%s%s%s"
++		"export MAKE=make\n"
++		"R2PM_FAIL(){\n  echo $@\n  exit 1\n}\n%s\n",
++		edir? "cd \"": "", edir? edir: "", edir? "\" || exit 1\n": "", script);
++	bool written = content && r_file_dump (scriptfile, (const ut8 *)content, strlen (content), false);
++	free (content);
++	free (edir);
++	int res = 1;
++	if (written) {
++		char *cmd = r_str_newf ("sh \"%s\"", scriptfile);
++		res = cmd? r2pm_system (cmd): 1;
++		free (cmd);
++	} else {
++		R_LOG_ERROR ("Cannot write temporary shell script");
++	}
++	r_file_rm (scriptfile);
++	free (scriptfile);
++	return res;
++}
++#endif
++
+ static int r2pm_run(int argc, const char **argv) {
+ 	if (argc < 1) {
+ 		return 1;
+@@ -1166,14 +1220,19 @@
+ 		return res;
+ 	}
+ #if R2__WINDOWS__
++	bool posix = false;
+ 	char *script = r2pm_get (pkg, "\nR2PM_UNINSTALL_WINDOWS() {\n", TT_CODEBLOCK);
++	if (!script && r2pm_have_posix_shell ()) {
++		script = r2pm_get (pkg, "\nR2PM_UNINSTALL() {\n", TT_CODEBLOCK);
++		posix = script != NULL;
++	}
+ 	if (!script) {
+ 		R_LOG_ERROR ("This package does not have R2PM_UNINSTALL_WINDOWS instructions");
+ 		free (pkgdir);
+ 		free (srcdir);
+ 		return 1;
+ 	}
+-	int res = r2pm_run_batch_script (script, pkgdir);
++	int res = posix? r2pm_run_posix_script (script, pkgdir): r2pm_run_batch_script (script, pkgdir);
+ #else
+ 	char *script = r2pm_get (pkg, "\nR2PM_UNINSTALL() {\n", TT_CODEBLOCK);
+ 	if (!script) {
+@@ -1287,6 +1346,9 @@
+ 	char *script = r2pm_get (pkg, R2PM_INSTALL_WINDOWS, TT_CODEBLOCK);
+ 	if (!script) {
+ 		script = r2pm_get (pkg, R2PM_INSTALL_R2, TT_CODEBLOCK);
++		if (!script && r2pm_have_posix_shell ()) {
++			script = r2pm_get (pkg, R2PM_INSTALL_UNIX, TT_CODEBLOCK);
++		}
+ 		if (!script) {
+ 			R_LOG_ERROR ("This package does not have R2PM_INSTALL_WINDOWS or R2PM_INSTALL_R2 instructions");
+ 			free (srcdir);
+@@ -1612,7 +1674,12 @@
+ 	free (qjs_script);
+ #endif
+ #if R2__WINDOWS__
++	bool posix = false;
+ 	char *script = r2pm_get (pkg, "\nR2PM_INSTALL_WINDOWS() {\n", TT_CODEBLOCK);
++	if (!script && r2pm_have_posix_shell ()) {
++		script = r2pm_get (pkg, "\nR2PM_INSTALL() {\n", TT_CODEBLOCK);
++		posix = script != NULL;
++	}
+ 	if (!script) {
+ 		R_LOG_ERROR ("This package does not have R2PM_INSTALL_WINDOWS instructions");
+ 		free (srcdir);
+@@ -1638,7 +1705,7 @@
+ 		return 1;
+ 	}
+ #if R2__WINDOWS__
+-	int res = r2pm_run_batch_script (script, pkgdir);
++	int res = posix? r2pm_run_posix_script (script, pkgdir): r2pm_run_batch_script (script, pkgdir);
+ #else
+ 	char *epkgdir = pkgdir? r_str_escape_sh (pkgdir): NULL;
+ 	char *s = epkgdir
+@@ -1672,7 +1739,8 @@
+ 		return true;
+ 	}
+ 	r_str_normalize_newlines (data);
+-	const bool source = strstr (data, R2PM_INSTALL_WINDOWS) || strstr (data, R2PM_INSTALL_R2);
++	const bool source = strstr (data, R2PM_INSTALL_WINDOWS) || strstr (data, R2PM_INSTALL_R2)
++		|| (r2pm_have_posix_shell () && strstr (data, R2PM_INSTALL_UNIX));
+ 	const bool binary = strstr (data, R2PM_BINSTALL_WINDOWS);
+ 	free (data);
+ 	*binary_only = binary && !source;
+@@ -1850,7 +1918,8 @@
+ #if R2__WINDOWS__
+ 	bool valid = data && (strstr (data, R2PM_INSTALL_R2)
+ 		|| strstr (data, R2PM_INSTALL_WINDOWS)
+-		|| strstr (data, R2PM_BINSTALL_WINDOWS));
++		|| strstr (data, R2PM_BINSTALL_WINDOWS)
++		|| (r2pm_have_posix_shell () && strstr (data, R2PM_INSTALL_UNIX)));
+ #else
+ 	bool valid = data && (strstr (data, R2PM_INSTALL_R2)
+ 		|| strstr (data, R2PM_INSTALL_QJS)
+@@ -1913,6 +1982,15 @@
+ 	}
+ 	free (*env);
+ 	*env = NULL;
++#if R2__WINDOWS__
++	if (r2pm_have_posix_shell ()) {
++		return "r2 " R2PM_OS " " R2PM_TRIPLET
++#if WANT_QJS
++			" qjs r2js"
++#endif
++			" unix";
++	}
++#endif
+ 	return "r2 " R2PM_OS " " R2PM_TRIPLET
+ #if WANT_QJS
+ 		" qjs r2js"
